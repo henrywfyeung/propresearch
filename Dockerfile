@@ -31,7 +31,7 @@ COPY . .
 # NEXT_PUBLIC_* client id to inline. The only NEXT_PUBLIC_ value the app can
 # take is a Sentry DSN, which is absent today.
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm build
+RUN mkdir -p /app/public && pnpm build
 
 # ---------------------------------------------------------------------------
 # Shared runtime scaffolding for both final images.
