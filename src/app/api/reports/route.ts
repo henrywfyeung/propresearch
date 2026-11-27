@@ -5,16 +5,16 @@
 //   2. Zod-validate the request body
 //   3. Per-user daily rate limit (§11.1) — protects LLM spend on the shared key
 //   4. createReport → insert queued row
-//   5. inngest.send → enqueue the generation function
+//   5. enqueueReportTask → enqueue onto GCP Cloud Tasks (propsearch-reports)
 //   6. Return 201 { id }
 
 export const runtime = 'nodejs';
 
 import { DAILY_REPORT_LIMIT, bumpDailyReportCount } from '@/db/rate-limit';
 import { createReport, markFailed } from '@/db/reports';
-import { inngest } from '@/inngest/client';
 import { requireAllowedUser } from '@/lib/auth/user';
 import { logger } from '@/lib/observability/logger';
+import { enqueueReportTask } from '@/lib/tasks/cloudTasks';
 import { z } from 'zod';
 
 const BodySchema = z.object({
@@ -56,18 +56,20 @@ export async function POST(req: Request): Promise<Response> {
   const reportId = await createReport(userId);
 
   try {
-    await inngest.send({
-      name: 'reports/generate.requested',
+    await enqueueReportTask({
+      reportId,
+      userId,
+      rawAddress,
       // buildSubject expects { attrs, photos } (the CLI shape). The form posts a
       // flat attrs object; wrap it here. photos start empty — Node 04a auto-fetches
       // the REA listing photos at run time (user photo upload is a later increment).
-      data: { reportId, userId, rawAddress, rawSubject: { attrs: subject, photos: [] } },
+      rawSubject: { attrs: subject, photos: [] },
     });
   } catch (err) {
     // Don't leave a perpetually-'queued' orphan row if the enqueue fails (e.g. a
-    // missing/invalid INNGEST_EVENT_KEY, or an Inngest outage): mark it failed and
-    // surface a 502 so the UI shows a clear error instead of a stuck report.
-    logger.error({ err, reportId }, 'inngest.send failed; marking report failed');
+    // Cloud Tasks IAM/config error or outage): mark it failed and surface a 502
+    // so the UI shows a clear error instead of a stuck report.
+    logger.error({ err, reportId }, 'enqueueReportTask failed; marking report failed');
     await markFailed(reportId, 'Failed to enqueue report generation. Please try again.');
     return Response.json({ error: 'Failed to enqueue report generation' }, { status: 502 });
   }

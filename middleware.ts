@@ -33,9 +33,10 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Exclude static assets, the Inngest webhook (own signature auth, [R45]),
+  // Exclude static assets, the Cloud Tasks internal worker route (authenticated
+  // by Cloud Run IAM OIDC on the private worker and 404-gated on web),
   // and image files. /login and /auth/* are handled inside the handler.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/inngest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|woff2?)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/internal/run-report|.*\\.(?:svg|png|jpg|jpeg|gif|webp|woff2?)$).*)',
   ],
 };

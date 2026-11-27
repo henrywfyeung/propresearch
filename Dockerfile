@@ -57,7 +57,7 @@ USER nextjs
 CMD ["node", "server.js"]
 
 # ---------------------------------------------------------------------------
-# Worker: serves /api/inngest and renders PDFs, so it needs a real browser.
+# Worker: serves private /api/internal/run-report (Cloud Tasks) and renders PDFs.
 #
 # Installing Debian's chromium replaces the entire @sparticuz/chromium-min
 # arrangement: no ~50MB pack downloaded from GitHub releases on every cold

@@ -5,9 +5,9 @@
 //   GET  /api/reports/[id] → src/app/api/reports/[id]/route.ts
 //
 // All external dependencies are mocked:
-//   @/lib/auth/user     — requireAllowedUser → { userId: 'u1', email: 'a@b.com' }
-//   @/db/reports        — createReport, getReportStatus
-//   @/inngest/client    — inngest.send
+//   @/lib/auth/user      — requireAllowedUser → { userId: 'u1', email: 'a@b.com' }
+//   @/db/reports         — createReport, getReportStatus
+//   @/lib/tasks/cloudTasks — enqueueReportTask
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,10 +30,10 @@ vi.mock('@/db/reports', () => ({
   markNode: vi.fn(),
 }));
 
-// ── Mock @/inngest/client ───────────────────────────────────────────────────
+// ── Mock @/lib/tasks/cloudTasks ─────────────────────────────────────────────
 
-vi.mock('@/inngest/client', () => ({
-  inngest: { send: vi.fn().mockResolvedValue(undefined) },
+vi.mock('@/lib/tasks/cloudTasks', () => ({
+  enqueueReportTask: vi.fn().mockResolvedValue(undefined),
 }));
 
 // ── Mock @/db/client and @/db/client (pulled in transitively) ────────
@@ -55,13 +55,13 @@ import { GET } from '@/app/api/reports/[id]/route';
 import { POST } from '@/app/api/reports/route';
 import { bumpDailyReportCount } from '@/db/rate-limit';
 import { createReport, getReportStatus, markFailed } from '@/db/reports';
-import { inngest } from '@/inngest/client';
 import { NODE_ORDER } from '@/lib/reportNodes';
+import { enqueueReportTask } from '@/lib/tasks/cloudTasks';
 
 const mockCreateReport = vi.mocked(createReport);
 const mockGetReportStatus = vi.mocked(getReportStatus);
 const mockMarkFailed = vi.mocked(markFailed);
-const mockSend = vi.mocked(inngest.send);
+const mockEnqueue = vi.mocked(enqueueReportTask);
 const mockBump = vi.mocked(bumpDailyReportCount);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -95,7 +95,7 @@ const VALID_BODY = {
 describe('POST /api/reports', () => {
   beforeEach(() => {
     mockCreateReport.mockReset().mockResolvedValue('rid-1');
-    mockSend.mockReset().mockResolvedValue(undefined as never);
+    mockEnqueue.mockReset().mockResolvedValue(undefined);
     mockMarkFailed.mockReset().mockResolvedValue(undefined as never);
     mockBump.mockReset().mockResolvedValue(1); // under the limit by default
   });
@@ -113,7 +113,7 @@ describe('POST /api/reports', () => {
     expect(res.status).toBe(429);
     expect(await res.json()).toMatchObject({ error: expect.stringContaining('Daily limit') });
     expect(mockCreateReport).not.toHaveBeenCalled();
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
   it('calls createReport with the userId from requireAllowedUser', async () => {
@@ -122,22 +122,19 @@ describe('POST /api/reports', () => {
     expect(mockCreateReport).toHaveBeenCalledWith('u1');
   });
 
-  it('sends the correct Inngest event', async () => {
+  it('enqueues the correct Cloud Tasks payload', async () => {
     await POST(makePostRequest(VALID_BODY));
-    expect(mockSend).toHaveBeenCalledOnce();
-    expect(mockSend).toHaveBeenCalledWith({
-      name: 'reports/generate.requested',
-      data: {
-        reportId: 'rid-1',
-        userId: 'u1',
-        rawAddress: VALID_BODY.rawAddress,
-        rawSubject: { attrs: VALID_BODY.subject, photos: [] },
-      },
+    expect(mockEnqueue).toHaveBeenCalledOnce();
+    expect(mockEnqueue).toHaveBeenCalledWith({
+      reportId: 'rid-1',
+      userId: 'u1',
+      rawAddress: VALID_BODY.rawAddress,
+      rawSubject: { attrs: VALID_BODY.subject, photos: [] },
     });
   });
 
-  it('marks the report failed and returns 502 if inngest.send throws', async () => {
-    mockSend.mockRejectedValue(new Error('inngest down'));
+  it('marks the report failed and returns 502 if enqueueReportTask throws', async () => {
+    mockEnqueue.mockRejectedValue(new Error('cloud tasks down'));
     const res = await POST(makePostRequest(VALID_BODY));
     expect(res.status).toBe(502);
     expect(mockCreateReport).toHaveBeenCalledOnce(); // row was created first
@@ -148,25 +145,25 @@ describe('POST /api/reports', () => {
     const res = await POST(makePostRequest({ subject: VALID_BODY.subject }));
     expect(res.status).toBe(400);
     expect(mockCreateReport).not.toHaveBeenCalled();
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
   it('returns 400 when subject is malformed', async () => {
     const res = await POST(makePostRequest({ rawAddress: '12 X St', subject: { beds: 'three' } }));
     expect(res.status).toBe(400);
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
   it('returns 400 when body is empty', async () => {
     const res = await POST(makePostRequest({}));
     expect(res.status).toBe(400);
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
-  it('does not send if createReport throws', async () => {
+  it('does not enqueue if createReport throws', async () => {
     mockCreateReport.mockRejectedValue(new Error('db down'));
     await expect(POST(makePostRequest(VALID_BODY))).rejects.toThrow('db down');
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 });
 

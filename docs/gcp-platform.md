@@ -11,19 +11,23 @@ Region note: Singapore is ~30 ms from Hong Kong versus ~130 ms to Sydney, so lea
 
 | | URL | Runtime SA | Shape |
 |---|---|---|---|
-| `propsearch-web` | https://propsearch-web-fzsxkxioqa-as.a.run.app | `propsearch-web@fungi-family.iam.gserviceaccount.com` | 1 vCPU / 1 GiB / 60 s / min 0, max 3 |
-| `propsearch-worker` | https://propsearch-worker-fzsxkxioqa-as.a.run.app | `propsearch-worker@fungi-family.iam.gserviceaccount.com` | 2 vCPU / 2 GiB / 900 s / min 0, max 4 |
+| `propsearch-web` | https://propsearch-web-fzsxkxioqa-as.a.run.app | `propsearch-web@fungi-family.iam.gserviceaccount.com` | 1 vCPU / 1 GiB / 60 s / min 0, max 3 / public |
+| `propsearch-worker` | https://propsearch-worker-505888948678.asia-southeast1.run.app | `propsearch-worker@fungi-family.iam.gserviceaccount.com` | 2 vCPU / 2 GiB / 900 s / min 0, max 4, conc 2 / private |
 
-Both are allow-unauth. The web service authenticates users itself; the worker serves only
-`/api/inngest` and is gated by `INNGEST_SIGNING_KEY`, because Inngest cannot send OIDC tokens —
-the same posture as fungi's GCIP blocking functions, which are allow-unauth and validate the JWT
-in the request body.
+`propsearch-web` is allow-unauth and authenticates users via Google OAuth + HMAC
+session cookies. `propsearch-worker` is **private** (`public = false`, no
+`allUsers` binding): it serves only `/api/internal/run-report` and is invoked
+exclusively by the `propsearch-reports` **Cloud Tasks** queue using a Google OIDC
+token minted for `propsearch-tasks-invoker@fungi-family.iam.gserviceaccount.com`
+(`roles/run.invoker`). Because both services ship the same Next.js image base,
+`SERVICE_ROLE=web` on the web tier fails closed with `404` on `/api/internal/run-report`.
 
-**There is no load balancer.** Inngest is pointed directly at the worker URL and users hit the web
-URL. A Cloud Load Balancer would cost ~$18/mo and undo a third of the migration's saving.
+**There is no load balancer.** Users hit the web URL and Cloud Tasks invokes the
+private worker URL directly. A Cloud Load Balancer would cost ~$18/mo and undo a
+third of the migration's saving.
 
 Two services exist so Chromium (~500 MB) stays out of the web image and the dashboard cold-starts
-fast; the worker's slower start is invisible because Inngest calls it asynchronously.
+fast; the worker's slower start is invisible because Cloud Tasks calls it asynchronously.
 
 **As of this writing both services run `us-docker.pkg.dev/cloudrun/container/hello`.** Terraform
 owns their shape, not their image tag (`lifecycle.ignore_changes` on the image), so CI deploys do
@@ -93,12 +97,10 @@ worker's LLM keys).
 | `propsearch-google-maps-key` | real |
 | `propsearch-google-oauth-client-id` | **`PLACEHOLDER_REPLACE_BEFORE_CUTOVER`** |
 | `propsearch-google-oauth-client-secret` | **`PLACEHOLDER_REPLACE_BEFORE_CUTOVER`** |
-| `propsearch-inngest-event-key` | **`PLACEHOLDER_REPLACE_BEFORE_CUTOVER`** |
-| `propsearch-inngest-signing-key` | **`PLACEHOLDER_REPLACE_BEFORE_CUTOVER`** |
 
 Placeholders exist because Cloud Run refuses to start a revision whose `secret_key_ref` targets
 `latest` on a versionless secret. They are harmless while the services run the placeholder image,
-which reads no env. **All four must be replaced before the app serves real traffic.**
+which reads no env. **Both OAuth secrets must be replaced before the app serves real traffic.**
 
 Replace one with:
 

@@ -15,16 +15,18 @@ Two Cloud Run services, two image targets from one `Dockerfile`:
 
 | Service | Serves | Shape |
 |---|---|---|
-| `propsearch-web` | pages, `/api/reports`, `/auth/*`, `/reports/[id]/pdf` | 1 vCPU / 1 GiB / 60 s / max 3 |
-| `propsearch-worker` | `/api/inngest` only | 2 vCPU / 2 GiB / 900 s / max 4 |
+| `propsearch-web` | pages, `/api/reports`, `/auth/*`, `/reports/[id]/pdf` | 1 vCPU / 1 GiB / 60 s / max 3 / public |
+| `propsearch-worker` | `/api/internal/run-report` only (Cloud Tasks OIDC) | 2 vCPU / 2 GiB / 900 s / max 4 / private |
 
 They share the `builder` stage so Next.js compiles once. Only the worker
 installs Chromium — keeping ~500 MB out of the web image is why the services are
 split at all, since the dashboard would otherwise cold-start behind a large pull.
 
-**There is no load balancer.** Inngest is pointed directly at the worker's
-`*.run.app` URL; users hit the web URL. A Cloud Load Balancer would cost roughly
-$18/mo and undo a third of the migration's saving.
+**There is no load balancer.** Users hit the web service's `*.run.app` URL, and
+`propsearch-web` enqueues report jobs into a native **Cloud Tasks** queue
+(`propsearch-reports`), which invokes the private `propsearch-worker` service
+with a Google OIDC token. A Cloud Load Balancer would cost roughly $18/mo and
+undo a third of the migration's saving.
 
 ## One-time setup
 
@@ -59,14 +61,17 @@ Then load the credentials:
 
 ```bash
 printf '%s' '<CLIENT_ID>' | gcloud secrets versions add propsearch-google-oauth-client-id --project fungi-family --data-file=-
+printf '%s' '<CLIENT_SECRET>' | gcloud secrets versions add propsearch-google-oauth-client-secret --project fungi-family --data-file=-
 ```
 
-### Inngest
+### Background queue (Cloud Tasks)
 
-Point the Inngest app at the **worker** URL — `https://propsearch-worker-fzsxkxioqa-as.a.run.app/api/inngest` — not the web one. Then load both keys from the Inngest dashboard into `propsearch-inngest-event-key` and `propsearch-inngest-signing-key`.
+Managed completely by Terraform in `fungi/infra/app-propsearch.tf` — no external
+vendor account or signing-key secrets required:
 
-The Inngest↔Vercel integration used to provision these automatically. There is
-no GCP equivalent, so they are manual.
+- Queue `propsearch-reports` in `asia-southeast1` (`max_concurrent_dispatches = 4`, `max_attempts = 2`, `dispatchDeadline = 900s`).
+- `propsearch-web` authenticates via ADC (`roles/cloudtasks.enqueuer` + `roles/iam.serviceAccountUser` on `propsearch-tasks-invoker`).
+- `propsearch-worker` is **private** (`public = false`); only `propsearch-tasks-invoker` holds `roles/run.invoker`.
 
 ## Deploying
 
