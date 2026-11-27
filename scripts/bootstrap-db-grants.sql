@@ -48,6 +48,11 @@
 -- Substitute the app's roles throughout.
 
 -- Let CI create the objects it migrates.
+-- Note: Drizzle's migrator unconditionally runs `CREATE SCHEMA IF NOT EXISTS
+-- "drizzle"` on every deploy, and PostgreSQL checks `CREATE ON DATABASE` BEFORE
+-- evaluating `IF NOT EXISTS` — so CI needs database-level CREATE even when the
+-- `drizzle` schema already exists.
+GRANT CREATE ON DATABASE propsearch TO "propsearch-ci@fungi-family.iam";
 GRANT CREATE, USAGE ON SCHEMA public TO "propsearch-ci@fungi-family.iam";
 
 -- Runtimes need to reach objects in the schema but must never create them:
@@ -60,6 +65,7 @@ GRANT USAGE ON SCHEMA public TO "propsearch-worker@fungi-family.iam";
 -- Let the human operator administer the database as themselves, so routine work
 -- never needs another throwaway superuser. Membership in the CI role also
 -- confers ownership rights over migrated tables.
+GRANT CREATE ON DATABASE propsearch TO "henrywfyeung@gmail.com";
 GRANT CREATE, USAGE ON SCHEMA public TO "henrywfyeung@gmail.com";
 GRANT "propsearch-ci@fungi-family.iam" TO "henrywfyeung@gmail.com";
 
